@@ -134,6 +134,27 @@ def gen_many_sources(rng):
     return n, edges, queries, "\n".join(lines) + "\n"
 
 
+def mutate(text, m, kind):
+    """Same case, different (still tolerable) file layout; expected answers do not change."""
+    if kind == 1:
+        return text.replace("\n", "\r\n")                  # CRLF line endings
+    if kind == 2:
+        return text.rstrip("\n")                           # no final LF
+    if kind == 3:
+        return text + "\n\n"                               # trailing blank lines
+    if kind == 4:
+        lines = text.split("\n")                           # blank line between edges and queries
+        lines.insert(1 + m, "")
+        return "\n".join(lines)
+    if kind == 5:
+        return "\n".join(ln + " " if ln else ln for ln in text.split("\n"))  # trailing spaces
+    if kind == 6:
+        lines = text.rstrip("\n").split("\n")              # blank line inside the query block
+        lines.insert(1 + m + (len(lines) - 1 - m) // 2, "")
+        return "\n".join(lines) + "\n"
+    return text
+
+
 def check_examples(exdir):
     indir = os.path.join(exdir, "input")
     refdir = os.path.join(exdir, "reference")
@@ -173,6 +194,7 @@ def main():
         else:
             n, edges, queries, text = gen_case(rng)
         want = textbook(n, edges, queries)
+        text = mutate(text, len(edges), i % 10)   # kinds 1-6 vary the layout, others keep it
         got = trim(norm(run_main(text)))
         if got != want:
             failures += 1

@@ -19,7 +19,8 @@ MASK = (1 << SHIFT) - 1  # nodes are < 2**15 (N <= 25,000)
 
 
 def parse(data):
-    """Return n, edge ints (u v w ...), distinct query lines, their (s, t) ints, all query lines.
+    """Return n, edge byte tokens (header + u v w ...), distinct query lines, their (s, t) ints,
+    all query lines.
 
     Queries are handled as raw byte lines so repeated queries are parsed once.
     Falls back to a plain token parse when the line layout is not the expected one.
@@ -29,31 +30,30 @@ def parse(data):
     parts = data.rstrip().rsplit(b"\n", q)   # [header + edges, q query lines]
     qlines = parts[1:]
     if len(parts) == q + 1:
-        ev = list(map(int, parts[0].split()))
-        if len(ev) == 3 + 3 * m:
+        tk = parts[0].split()
+        if len(tk) == 3 + 3 * m:
             dl = list(set(qlines))
             qv = list(map(int, b" ".join(dl).split()))
             if len(qv) == 2 * len(dl):
-                return n, m, ev, dl, qv, qlines
-    # fallback: tokens only, rebuild canonical lines
-    vals = list(map(int, data.split()))
-    n, m, q = vals[0], vals[1], vals[2]
-    ev = vals[:3 + 3 * m]
-    qv = vals[3 + 3 * m:3 + 3 * m + 2 * q]
-    qlines = ["%d %d" % (qv[i], qv[i + 1]) for i in range(0, 2 * q, 2)]
+                return n, tk, dl, qv, qlines
+    # fallback: tokens only, rebuild canonical query lines
+    tok = data.split()
+    n, m, q = int(tok[0]), int(tok[1]), int(tok[2])
+    tk = tok[:3 + 3 * m]
+    qt = tok[3 + 3 * m:3 + 3 * m + 2 * q]
+    qlines = [qt[i] + b" " + qt[i + 1] for i in range(0, 2 * q, 2)]
     dl = list(set(qlines))
-    qv = [int(x) for ln in dl for x in ln.split()]
-    return n, m, ev, dl, qv, qlines
+    qv = list(map(int, b" ".join(dl).split()))
+    return n, tk, dl, qv, qlines
 
 
 def solve(data):
-    n, m, ev, dl, qv, qlines = parse(data)
+    n, tk, dl, qv, qlines = parse(data)
 
     adj = [[] for _ in range(n)]
     # packed edge: weight in the high bits, head node in the low 15 bits
-    packed = [(w << SHIFT) | v for v, w in zip(ev[4::3], ev[5::3])]
-    for u, e in zip(ev[3::3], packed):
-        adj[u].append(e)
+    for u, v, w in zip(map(int, tk[3::3]), map(int, tk[4::3]), map(int, tk[5::3])):
+        adj[u].append((w << SHIFT) | v)
 
     ans = {}
     groups = {}

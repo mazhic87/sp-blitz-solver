@@ -33,10 +33,11 @@ def main():
     ap.add_argument("--reps", type=int, default=15)
     ap.add_argument("--cases", default=os.path.join(HERE, "in"))
     ap.add_argument("--extra", nargs="*", default=[])
+    ap.add_argument("--only", nargs="*", default=None, help="case names to run")
     args = ap.parse_args()
 
     cases = [(n, os.path.join(args.cases, n)) for n in sorted(os.listdir(args.cases))
-             if os.path.isdir(os.path.join(args.cases, n))]
+             if os.path.isdir(os.path.join(args.cases, n)) and (not args.only or n in args.only)]
     for path in args.extra:
         stem = os.path.splitext(os.path.basename(path))[0]
         d = tempfile.mkdtemp(prefix="spx_")
