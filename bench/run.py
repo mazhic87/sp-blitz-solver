@@ -6,14 +6,14 @@ Usage:
 
 Reports per case (median over reps):
   wall   wall time of `python -P -s main.py` in a subprocess (ms)
-  cpu    CPU time of that child process, user+kernel (ms; Windows only, else wall)
+  net    wall minus the median wall of a do-nothing `python -P -s -c pass` start (ms)
   inproc perf_counter of running main.py's code in this process via runpy (ms);
          process_time ticks at 15.6 ms on Windows, so perf_counter is used (single
          threaded, CPU bound), and the min is reported too
 and totals.  `--verify` compares each output to a textbook Dijkstra (test/check.py).
+Standard library only.
 """
 import argparse
-import ctypes
 import gc
 import os
 import runpy
@@ -28,40 +28,22 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 
-def child_cpu(proc):
-    """User+kernel CPU seconds of a finished Popen child (Windows), else None."""
-    if os.name != "nt":
-        return None
-    c, e, k, u = (ctypes.c_ulonglong() for _ in range(4))
-    ok = ctypes.windll.kernel32.GetProcessTimes(
-        ctypes.c_void_p(int(proc._handle)), ctypes.byref(c), ctypes.byref(e),
-        ctypes.byref(k), ctypes.byref(u))
-    if not ok:
-        return None
-    return (k.value + u.value) / 1e7
-
-
 def run_sub(main, indir, outdir):
+    """Wall seconds of one `python -P -s main.py` subprocess run."""
     env = dict(os.environ, MAKEFUN_INPUT_DIR=indir, MAKEFUN_OUTPUT_DIR=outdir)
     t = time.perf_counter()
-    p = subprocess.Popen([sys.executable, "-P", "-s", main], env=env)
-    p.wait()
-    wall = time.perf_counter() - t
-    cpu = child_cpu(p)
-    return wall, (wall if cpu is None else cpu)
+    subprocess.run([sys.executable, "-P", "-s", main], env=env, check=True)
+    return time.perf_counter() - t
 
 
 def control(reps):
-    walls, cpus = [], []
+    """Median wall seconds of a do-nothing Python start."""
+    walls = []
     for _ in range(reps):
         t = time.perf_counter()
-        p = subprocess.Popen([sys.executable, "-P", "-s", "-c", "pass"])
-        p.wait()
-        w = time.perf_counter() - t
-        walls.append(w)
-        c = child_cpu(p)
-        cpus.append(w if c is None else c)
-    return statistics.median(walls), statistics.median(cpus)
+        subprocess.run([sys.executable, "-P", "-s", "-c", "pass"], check=True)
+        walls.append(time.perf_counter() - t)
+    return statistics.median(walls)
 
 
 def run_inproc(main, indir, outdir, reps):
@@ -142,31 +124,24 @@ def main():
         pstats.Stats(pr).sort_stats("cumulative").print_stats(12)
         return
 
-    cw, cc = control(args.reps)
-    print("control (python -P -s -c pass): wall %.1f ms, cpu %.1f ms" % (cw * 1e3, cc * 1e3))
-    print("%-12s %8s %8s %8s %8s %8s" % ("case", "wall", "cpu*", "net_cpu*", "inproc", "inp_min"))
-    tw = tc = ti = tm = 0.0
+    cw = control(args.reps)
+    print("control (python -P -s -c pass): wall %.1f ms" % (cw * 1e3))
+    print("%-12s %8s %8s %8s %8s" % ("case", "wall", "net", "inproc", "inp_min"))
+    tw = ti = tm = 0.0
     allok = True
     for name, d in cases:
-        walls, cpus = [], []
-        for _ in range(args.reps):
-            w, c = run_sub(args.main, d, outdir)
-            walls.append(w)
-            cpus.append(c)
-        w, c = statistics.median(walls), statistics.median(cpus)
+        w = statistics.median([run_sub(args.main, d, outdir) for _ in range(args.reps)])
         ip, ipmin = run_inproc(args.main, d, outdir, args.reps * 3)
         tw += w
-        tc += c
         ti += ip
         tm += ipmin
-        line = "%-12s %8.1f %8.1f %8.1f %8.1f %8.1f" % (name, w * 1e3, c * 1e3, (c - cc) * 1e3, ip * 1e3, ipmin * 1e3)
+        line = "%-12s %8.1f %8.1f %8.1f %8.1f" % (name, w * 1e3, (w - cw) * 1e3, ip * 1e3, ipmin * 1e3)
         if args.verify:
             ok, neg = verify(d, name, outdir)
             allok &= ok
             line += "  verify=%s (-1 answers: %d)" % ("OK" if ok else "MISMATCH", neg)
         print(line)
-    print("%-12s %8.1f %8.1f %8.1f %8.1f %8.1f" % ("TOTAL", tw * 1e3, tc * 1e3, (tc - cc * len(cases)) * 1e3, ti * 1e3, tm * 1e3))
-    print("(* cpu columns have 15.6 ms resolution on Windows; use wall and inproc)")
+    print("%-12s %8.1f %8.1f %8.1f %8.1f" % ("TOTAL", tw * 1e3, (tw - cw * len(cases)) * 1e3, ti * 1e3, tm * 1e3))
     if args.verify:
         print("verify:", "ALL OK" if allok else "FAILED")
         if not allok:
