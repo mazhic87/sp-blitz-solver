@@ -19,9 +19,9 @@ MASK = (1 << SHIFT) - 1  # nodes are < 2**15 (N <= 25,000)
 
 
 def parse(data):
-    """Return n, edge byte tokens (header + u v w ...), distinct query lines, their (s, t) ints,
-    all query lines.
+    """Return n, blob, distinct query lines, their (s, t) ints, all query lines.
 
+    blob is the header line plus the edge lines ("u v w", LF separated, no final LF).
     Queries are handled as raw byte lines so repeated queries are parsed once.
     Falls back to a plain token parse when the line layout is not the expected one.
     """
@@ -30,30 +30,41 @@ def parse(data):
     parts = data.rstrip().rsplit(b"\n", q)   # [header + edges, q query lines]
     qlines = parts[1:]
     if len(parts) == q + 1:
-        tk = parts[0].split()
-        if len(tk) == 3 + 3 * m:
+        blob = parts[0]
+        # exactly one LF per edge line and single spaces only: every line is "u v w"
+        if blob.count(b"\n") == m and blob.count(b" ") == 2 * m + 2:
             dl = list(set(qlines))
             qv = list(map(int, b" ".join(dl).split()))
             if len(qv) == 2 * len(dl):
-                return n, tk, dl, qv, qlines
-    # fallback: tokens only, rebuild canonical query lines
+                return n, blob, dl, qv, qlines
+    # fallback: tokens only, rebuild a canonical blob and canonical query lines
     tok = data.split()
     n, m, q = int(tok[0]), int(tok[1]), int(tok[2])
-    tk = tok[:3 + 3 * m]
+    blob = b"\n".join([b"%d %d %d" % (n, m, q)] +
+                      [b" ".join(tok[i:i + 3]) for i in range(3, 3 + 3 * m, 3)])
     qt = tok[3 + 3 * m:3 + 3 * m + 2 * q]
     qlines = [qt[i] + b" " + qt[i + 1] for i in range(0, 2 * q, 2)]
     dl = list(set(qlines))
     qv = list(map(int, b" ".join(dl).split()))
-    return n, tk, dl, qv, qlines
+    return n, blob, dl, qv, qlines
 
 
 def solve(data):
-    n, tk, dl, qv, qlines = parse(data)
+    n, blob, dl, qv, qlines = parse(data)
 
     adj = [[] for _ in range(n)]
+    # Edges are tokenised ~64 KB at a time: token objects are reused and stay in cache.
     # packed edge: weight in the high bits, head node in the low 15 bits
-    for u, v, w in zip(map(int, tk[3::3]), map(int, tk[4::3]), map(int, tk[5::3])):
-        adj[u].append((w << SHIFT) | v)
+    size = len(blob)
+    pos = blob.find(b"\n") + 1 or size
+    while pos < size:
+        end = blob.find(b"\n", pos + 65536)
+        if end < 0:
+            end = size
+        tk = blob[pos:end].split()
+        for u, v, w in zip(map(int, tk[0::3]), map(int, tk[1::3]), map(int, tk[2::3])):
+            adj[u].append((w << SHIFT) | v)
+        pos = end + 1
 
     ans = {}
     groups = {}
