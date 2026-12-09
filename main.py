@@ -7,7 +7,10 @@ use MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR or argv[1] / argv[2].
 import gc
 import os
 import sys
-from heapq import heappop, heappush
+try:
+    from _heapq import heappop, heappush  # C accelerator directly: skips heapq.py's import cost
+except ImportError:
+    from heapq import heappop, heappush
 
 gc.disable()
 
