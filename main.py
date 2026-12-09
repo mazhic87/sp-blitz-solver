@@ -12,44 +12,67 @@ SHIFT = 15
 MASK = (1 << SHIFT) - 1  # nodes are < 2**15 (N <= 25,000)
 
 
-def solve(data):
+def parse(data):
+    """Return n, edge ints (u v w ...), distinct query lines, their (s, t) ints, all query lines.
+
+    Queries are handled as raw byte lines so repeated queries are parsed once.
+    Falls back to a plain token parse when the line layout is not the expected one.
+    """
+    head = data[:data.index(b"\n")].split()
+    n, m, q = int(head[0]), int(head[1]), int(head[2])
+    parts = data.rstrip().rsplit(b"\n", q)   # [header + edges, q query lines]
+    qlines = parts[1:]
+    if len(parts) == q + 1:
+        ev = list(map(int, parts[0].split()))
+        if len(ev) == 3 + 3 * m:
+            dl = list(set(qlines))
+            qv = list(map(int, b" ".join(dl).split()))
+            if len(qv) == 2 * len(dl):
+                return n, m, ev, dl, qv, qlines
+    # fallback: tokens only, rebuild canonical lines
     vals = list(map(int, data.split()))
     n, m, q = vals[0], vals[1], vals[2]
-    end_edges = 3 + 3 * m
+    ev = vals[:3 + 3 * m]
+    qv = vals[3 + 3 * m:3 + 3 * m + 2 * q]
+    qlines = ["%d %d" % (qv[i], qv[i + 1]) for i in range(0, 2 * q, 2)]
+    dl = list(set(qlines))
+    qv = [int(x) for ln in dl for x in ln.split()]
+    return n, m, ev, dl, qv, qlines
+
+
+def solve(data):
+    n, m, ev, dl, qv, qlines = parse(data)
 
     adj = [[] for _ in range(n)]
     # packed edge: weight in the high bits, head node in the low 15 bits
-    packed = [(w << SHIFT) | v for v, w in zip(vals[4:end_edges:3], vals[5:end_edges:3])]
-    for u, e in zip(vals[3:end_edges:3], packed):
+    packed = [(w << SHIFT) | v for v, w in zip(ev[4::3], ev[5::3])]
+    for u, e in zip(ev[3::3], packed):
         adj[u].append(e)
 
-    ss = vals[end_edges:end_edges + 2 * q:2]
-    ts = vals[end_edges + 1:end_edges + 2 * q:2]
-
-    # distinct targets per distinct source
+    ans = {}
     groups = {}
-    for s, t in zip(ss, ts):
-        if s != t:
+    for s, t, ln in zip(qv[0::2], qv[1::2], dl):
+        if s == t:
+            ans[ln] = "0"
+        else:
             g = groups.get(s)
             if g is None:
-                groups[s] = {t}
+                groups[s] = [(t, ln)]
             else:
-                g.add(t)
+                g.append((t, ln))
 
     INF = 1 << 100
     best = [INF] * n          # packed keys (dist << 15) | node, shared by all sources
     mark = [-1] * n           # mark[t] == source id when t is a pending target
-    ans = {}
     pop = heappop
     push = heappush
 
     for s, targets in groups.items():
-        sk = s << SHIFT
         if not adj[s]:
-            for t in targets:
-                ans[sk | t] = "-1"
+            for t, ln in targets:
+                ans[ln] = "-1"
             continue
-        for t in targets:
+        for t, ln in targets:
             mark[t] = s
         left = len(targets)
         best[s] = s           # distance 0
@@ -72,18 +95,14 @@ def solve(data):
                     best[v] = nk
                     push(heap, nk)
                     touched.append(v)
-        for t in targets:
+        for t, ln in targets:
             b = best[t]
-            ans[sk | t] = "-1" if b == INF else str(b >> SHIFT)
+            ans[ln] = "-1" if b == INF else str(b >> SHIFT)
         for v in touched:
             best[v] = INF
         # mark entries are keyed by source id, so no reset is needed
 
-    out = []
-    append = out.append
-    for s, t in zip(ss, ts):
-        append("0" if s == t else ans[(s << SHIFT) | t])
-    return "\n".join(out) + "\n"
+    return "\n".join(map(ans.__getitem__, qlines)) + "\n"
 
 
 def main():
