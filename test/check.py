@@ -112,6 +112,28 @@ def gen_case(rng):
     return n, edges, queries, "\n".join(lines) + "\n"
 
 
+def gen_many_sources(rng):
+    """n = 4000 with ~250 distinct sources: crosses main.py's fresh-list threshold (sources * n)."""
+    n = 4000
+    edges = []
+    for _ in range(rng.randint(2000, 8000)):
+        u = rng.randrange(n)
+        v = u if rng.random() < 0.03 else rng.randrange(n)
+        edges.append((u, v, rng.choice([0, 1, 5, rng.randint(0, 10 ** 12)])))
+    queries = []
+    for s in rng.sample(range(n), 250):
+        queries.append((s, rng.randrange(n)))
+        if rng.random() < 0.3:
+            queries.append((s, s))
+        if rng.random() < 0.3:
+            queries.append((s, rng.randrange(n)))
+    rng.shuffle(queries)
+    lines = ["%d %d %d" % (n, len(edges), len(queries))]
+    lines += ["%d %d %d" % e for e in edges]
+    lines += ["%d %d" % x for x in queries]
+    return n, edges, queries, "\n".join(lines) + "\n"
+
+
 def check_examples(exdir):
     indir = os.path.join(exdir, "input")
     refdir = os.path.join(exdir, "reference")
@@ -146,7 +168,10 @@ def main():
 
     rng = random.Random(args.seed)
     for i in range(args.rounds):
-        n, edges, queries, text = gen_case(rng)
+        if i % 25 == 7:
+            n, edges, queries, text = gen_many_sources(rng)
+        else:
+            n, edges, queries, text = gen_case(rng)
         want = textbook(n, edges, queries)
         got = trim(norm(run_main(text)))
         if got != want:
