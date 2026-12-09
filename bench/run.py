@@ -14,6 +14,7 @@ and totals.  `--verify` compares each output to a textbook Dijkstra (test/check.
 """
 import argparse
 import ctypes
+import gc
 import os
 import runpy
 import statistics
@@ -71,6 +72,8 @@ def run_inproc(main, indir, outdir, reps):
     ts = []
     try:
         for _ in range(reps):
+            gc.enable()
+            gc.collect()
             t = time.perf_counter()
             runpy.run_path(main, run_name="__main__")
             ts.append(time.perf_counter() - t)

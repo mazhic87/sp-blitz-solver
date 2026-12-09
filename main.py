@@ -4,9 +4,12 @@ Reads the single case file in the input directory (default /input) and writes
 <same stem>.out into the output directory (default /output).  Local runs can
 use MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR or argv[1] / argv[2].
 """
+import gc
 import os
 import sys
 from heapq import heappop, heappush
+
+gc.disable()
 
 SHIFT = 15
 MASK = (1 << SHIFT) - 1  # nodes are < 2**15 (N <= 25,000)

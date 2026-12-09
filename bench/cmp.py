@@ -4,6 +4,7 @@ Usage: python bench/cmp.py A.py B.py [--reps N] [--cases DIR] [--extra FILE.in .
 Prints per-case median and min (ms) for A and B, the B/A ratio of medians, and totals.
 """
 import argparse
+import gc
 import os
 import runpy
 import statistics
@@ -18,6 +19,8 @@ def one(main, indir, outdir):
     os.environ["MAKEFUN_INPUT_DIR"] = indir
     os.environ["MAKEFUN_OUTPUT_DIR"] = outdir
     sys.argv = [main]
+    gc.enable()   # a variant may call gc.disable(); do not let that leak into the next run
+    gc.collect()
     t = time.perf_counter()
     runpy.run_path(main, run_name="__main__")
     return time.perf_counter() - t
