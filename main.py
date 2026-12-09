@@ -18,12 +18,10 @@ def solve(data):
     end_edges = 3 + 3 * m
 
     adj = [[] for _ in range(n)]
-    us = vals[3:end_edges:3]
-    vs = vals[4:end_edges:3]
-    ws = vals[5:end_edges:3]
-    for u, v, w in zip(us, vs, ws):
-        # packed edge: weight in the high bits, head node in the low 15 bits
-        adj[u].append((w << SHIFT) | v)
+    # packed edge: weight in the high bits, head node in the low 15 bits
+    packed = [(w << SHIFT) | v for v, w in zip(vals[4:end_edges:3], vals[5:end_edges:3])]
+    for u, e in zip(vals[3:end_edges:3], packed):
+        adj[u].append(e)
 
     ss = vals[end_edges:end_edges + 2 * q:2]
     ts = vals[end_edges + 1:end_edges + 2 * q:2]
@@ -70,12 +68,10 @@ def solve(data):
             for e in adj[u]:
                 nk = base + e
                 v = e & MASK
-                b = best[v]
-                if nk < b:
-                    if b == INF:
-                        touched.append(v)
+                if nk < best[v]:
                     best[v] = nk
                     push(heap, nk)
+                    touched.append(v)
         for t in targets:
             b = best[t]
             ans[sk | t] = "-1" if b == INF else str(b >> SHIFT)
