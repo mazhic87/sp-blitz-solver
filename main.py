@@ -27,7 +27,11 @@ def parse(data):
     """
     head = data[:data.index(b"\n")].split()
     n, m, q = int(head[0]), int(head[1]), int(head[2])
-    parts = data.rstrip().rsplit(b"\n", q)   # [header + edges, q query lines]
+    if data.endswith(b"\n"):
+        parts = data.rsplit(b"\n", q + 1)    # [header + edges, q query lines, b""]
+        parts.pop()
+    else:
+        parts = data.rsplit(b"\n", q)
     qlines = parts[1:]
     if len(parts) == q + 1:
         blob = parts[0]
@@ -83,6 +87,7 @@ def solve(data):
     mark = [-1] * n           # mark[t] == source id when t is a pending target
     pop = heappop
     push = heappush
+    fresh = len(groups) <= 24
 
     for s, targets in groups.items():
         if not adj[s]:
@@ -92,31 +97,53 @@ def solve(data):
         for t, ln in targets:
             mark[t] = s
         left = len(targets)
-        best[s] = s           # distance 0
-        touched = [s]
         heap = [s]
-        while heap:
-            k = pop(heap)
-            u = k & MASK
-            if k != best[u]:
-                continue      # stale entry
-            if mark[u] == s:
-                left -= 1
-                if not left:
-                    break
-            base = k - u
-            for e in adj[u]:
-                nk = base + e
-                v = e & MASK
-                if nk < best[v]:
-                    best[v] = nk
-                    push(heap, nk)
-                    touched.append(v)
+        if fresh:
+            # few sources: a new list per source beats tracking and resetting touched nodes
+            best = [INF] * n
+            best[s] = s       # distance 0
+            while heap:
+                k = pop(heap)
+                u = k & MASK
+                if k != best[u]:
+                    continue  # stale entry
+                if mark[u] == s:
+                    left -= 1
+                    if not left:
+                        break
+                base = k - u
+                for e in adj[u]:
+                    nk = base + e
+                    v = e & MASK
+                    if nk < best[v]:
+                        best[v] = nk
+                        push(heap, nk)
+        else:
+            best[s] = s
+            touched = [s]
+            while heap:
+                k = pop(heap)
+                u = k & MASK
+                if k != best[u]:
+                    continue
+                if mark[u] == s:
+                    left -= 1
+                    if not left:
+                        break
+                base = k - u
+                for e in adj[u]:
+                    nk = base + e
+                    v = e & MASK
+                    if nk < best[v]:
+                        best[v] = nk
+                        push(heap, nk)
+                        touched.append(v)
         for t, ln in targets:
             b = best[t]
             ans[ln] = "-1" if b == INF else str(b >> SHIFT)
-        for v in touched:
-            best[v] = INF
+        if not fresh:
+            for v in touched:
+                best[v] = INF
         # mark entries are keyed by source id, so no reset is needed
 
     return "\n".join(map(ans.__getitem__, qlines)) + "\n"
