@@ -75,7 +75,7 @@ def run_inproc(main, indir, outdir, reps):
             gc.enable()
             gc.collect()
             t = time.perf_counter()
-            runpy.run_path(main, run_name="__main__")
+            runpy.run_path(main, run_name="__bench__")["main"]()  # not the __main__ guard (os._exit)
             ts.append(time.perf_counter() - t)
     finally:
         sys.argv = old
@@ -137,7 +137,7 @@ def main():
         sys.argv = [args.main]
         pr = cProfile.Profile()
         pr.enable()
-        runpy.run_path(args.main, run_name="__main__")
+        runpy.run_path(args.main, run_name="__bench__")["main"]()
         pr.disable()
         pstats.Stats(pr).sort_stats("cumulative").print_stats(12)
         return

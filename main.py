@@ -134,3 +134,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    os._exit(0)  # output is written and closed; skip interpreter teardown of the big structures

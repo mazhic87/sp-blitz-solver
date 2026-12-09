@@ -22,7 +22,7 @@ def one(main, indir, outdir):
     gc.enable()   # a variant may call gc.disable(); do not let that leak into the next run
     gc.collect()
     t = time.perf_counter()
-    runpy.run_path(main, run_name="__main__")
+    runpy.run_path(main, run_name="__bench__")["main"]()  # main() itself; not the __main__ guard (os._exit)
     return time.perf_counter() - t
 
 
