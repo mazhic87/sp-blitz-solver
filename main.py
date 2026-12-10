@@ -1,175 +1,485 @@
-"""Shortest Path Blitz: exact single-source shortest paths, one search per distinct source.
-
-Reads the single case file in the input directory (default /input) and writes
-<same stem>.out into the output directory (default /output).  Local runs can
-use MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR or argv[1] / argv[2].
-"""
+"""Shortest Path Blitz: exact SSSP solver (pure Python 3.13 stdlib, built-in C modules)."""
 import gc
-import os
 import sys
-try:
-    from _heapq import heappop, heappush  # C accelerator directly: skips heapq.py's import cost
-except ImportError:
-    from heapq import heappop, heappush
+
+if sys.platform == "win32":
+    import nt as P
+    _B, _S, _ENV = P.O_BINARY, "\\", P.environ
+    _IK, _OK, _ID, _OD = "MAKEFUN_INPUT_DIR", "MAKEFUN_OUTPUT_DIR", "/input", "/output"
+else:
+    import posix as P
+    _B, _S, _ENV = 0, "/", P.environ
+    _IK, _OK, _ID, _OD = b"MAKEFUN_INPUT_DIR", b"MAKEFUN_OUTPUT_DIR", b"/input", b"/output"
 
 gc.disable()
 
-SHIFT = 15
-MASK = (1 << SHIFT) - 1  # nodes are < 2**15 (N <= 25,000)
+_T2 = '''
+from _heapq import heappop, heappush, heappushpop
 
-
-def parse(data):
-    """Return n, blob, distinct query lines, their (s, t) ints, all query lines.
-
-    blob is the header line plus the edge lines ("u v w", LF separated, no final LF).
-    Queries are handled as raw byte lines so repeated queries are parsed once.
-    Falls back to a plain token parse when the line layout is not the expected one.
-    """
-    head = data[:data.index(b"\n")].split()
-    n, m, q = int(head[0]), int(head[1]), int(head[2])
-    if data.endswith(b"\n"):
-        parts = data.rsplit(b"\n", q + 1)    # [header + edges, q query lines, b""]
-        parts.pop()
-    else:
-        parts = data.rsplit(b"\n", q)
-    qlines = parts[1:]
-    if len(parts) == q + 1:
-        blob = parts[0]
-        # exactly one LF per edge line and single spaces only: every line is "u v w"
-        if blob.count(b"\n") == m and blob.count(b" ") == 2 * m + 2:
-            dl = list(set(qlines))
-            qv = list(map(int, b" ".join(dl).split()))
-            if len(qv) == 2 * len(dl):
-                return n, blob, dl, qv, qlines
-    # fallback: tokens only, rebuild a canonical blob and canonical query lines
-    tok = data.split()
-    n, m, q = int(tok[0]), int(tok[1]), int(tok[2])
-    blob = b"\n".join([b"%d %d %d" % (n, m, q)] +
-                      [b" ".join(tok[i:i + 3]) for i in range(3, 3 + 3 * m, 3)])
-    qt = tok[3 + 3 * m:3 + 3 * m + 2 * q]
-    qlines = [qt[i] + b" " + qt[i + 1] for i in range(0, 2 * q, 2)]
-    dl = list(set(qlines))
-    qv = list(map(int, b" ".join(dl).split()))
-    return n, blob, dl, qv, qlines
-
-
-def solve(data):
-    n, blob, dl, qv, qlines = parse(data)
-
-    adj = [[] for _ in range(n)]
-    # Edges are tokenised ~64 KB at a time: token objects are reused and stay in cache.
-    # packed edge: weight in the high bits, head node in the low 15 bits
-    size = len(blob)
-    pos = blob.find(b"\n") + 1 or size
-    while pos < size:
-        end = blob.find(b"\n", pos + 65536)
-        if end < 0:
-            end = size
-        tk = blob[pos:end].split()
-        for u, v, w in zip(map(int, tk[0::3]), map(int, tk[1::3]), map(int, tk[2::3])):
-            adj[u].append((w << SHIFT) | v)
-        pos = end + 1
-
-    ans = {}
-    groups = {}
-    for s, t, ln in zip(qv[0::2], qv[1::2], dl):
-        if s == t:
-            ans[ln] = "0"
+def _t2(d, n, m, q, nl):
+  sh = max(1, n.bit_length())
+  mk = (1 << sh) - 1
+  ql = dl = ra = av = adj = None
+  mw = 0
+  dok = False
+  qv = []
+  try:
+    sz = len(d)
+    if sz and d[sz - 1] == 10:
+      sz -= 1
+    if q > 20000 and n >= 500:
+      ps = d[:sz].rsplit(b"\\n", q)
+      if len(ps) == q + 1:
+        ql = ps[1:]
+        dl = list(set(ql))
+        if len(dl) <= 64:
+          eb = ps[0]
+          p = nl + 1
+          ez = len(eb)
+          re = m
+          adj = [[] for _ in range(n)]
+          ra = [[] for _ in range(n)]
+          while p < ez:
+            e = eb.find(b"\\n", p + 32768)
+            if e < 0:
+              e = ez
+            tk = eb[p:e].split()
+            ln = eb.count(b"\\n", p, e) + 1
+            if len(tk) != ln * 3:
+              raise ValueError
+            it = map(int, tk)
+            for u, v, w in zip(it, it, it):
+              ws = w << sh
+              adj[u].append(ws + v - u)
+              ra[v].append(ws + u - v)
+            re -= ln
+            p = e + 1
+          if re:
+            raise ValueError
+          qv = list(map(int, b" ".join(dl).split()))
+          if len(qv) != 2 * len(dl):
+            raise ValueError
         else:
-            g = groups.get(s)
-            if g is None:
-                groups[s] = [(t, ln)]
+          ql = dl = None
+    if ql is None:
+      p = nl + 1
+      re = m
+      fst = True
+      while p < sz:
+        e = d.find(b"\\n", p + 32768)
+        if e < 0 or e > sz:
+          e = sz
+        tk = d[p:e].split()
+        if re > 0:
+          ln = d.count(b"\\n", p, e) + 1
+          if ln <= re:
+            if len(tk) != ln * 3:
+              raise ValueError
+            etk = tk
+            re -= ln
+          else:
+            c = re * 3
+            if len(tk) < c:
+              raise ValueError
+            etk = tk[:c]
+            qv = list(map(int, tk[c:]))
+            re = 0
+          if fst:
+            fst = False
+            if max(map(int, etk[2:30:3])) <= 64:
+              dok = True
+              av = [[] for _ in range(n)]
             else:
-                g.append((t, ln))
-
-    INF = 1 << 100
-    best = [INF] * n          # packed keys (dist << 15) | node, shared by all sources
-    mark = [-1] * n           # mark[t] == source id when t is a pending target
-    pop = heappop
-    push = heappush
-    fresh = len(groups) <= 24
-
-    for s, targets in groups.items():
-        if not adj[s]:
-            for t, ln in targets:
-                ans[ln] = "-1"
-            continue
-        for t, ln in targets:
-            mark[t] = s
-        left = len(targets)
-        heap = [s]
-        if fresh:
-            # few sources: a new list per source beats tracking and resetting touched nodes
-            best = [INF] * n
-            best[s] = s       # distance 0
-            while heap:
-                k = pop(heap)
-                u = k & MASK
-                if k != best[u]:
-                    continue  # stale entry
-                if mark[u] == s:
-                    left -= 1
-                    if not left:
-                        break
-                base = k - u
-                for e in adj[u]:
-                    nk = base + e
-                    v = e & MASK
-                    if nk < best[v]:
-                        best[v] = nk
-                        push(heap, nk)
+              adj = [[] for _ in range(n)]
+          it = map(int, etk)
+          if dok:
+            for u, v, w in zip(it, it, it):
+              if w > mw:
+                mw = w
+              av[u].append((v, w))
+            if mw > 64:
+              dok = False
+              adj = [[(w << sh) + v - u for v, w in a] for u, a in enumerate(av)]
+              av = None
+          else:
+            for u, v, w in zip(it, it, it):
+              adj[u].append((w << sh) + v - u)
         else:
-            best[s] = s
-            touched = [s]
-            while heap:
-                k = pop(heap)
-                u = k & MASK
-                if k != best[u]:
-                    continue
-                if mark[u] == s:
-                    left -= 1
-                    if not left:
-                        break
-                base = k - u
-                for e in adj[u]:
-                    nk = base + e
-                    v = e & MASK
-                    if nk < best[v]:
-                        best[v] = nk
-                        push(heap, nk)
-                        touched.append(v)
-        for t, ln in targets:
-            b = best[t]
-            ans[ln] = "-1" if b == INF else str(b >> SHIFT)
-        if not fresh:
-            for v in touched:
-                best[v] = INF
-        # mark entries are keyed by source id, so no reset is needed
+          if qv:
+            qv.extend(map(int, tk))
+          else:
+            qv = list(map(int, tk))
+        p = e + 1
+      if re or len(qv) != 2 * q:
+        raise ValueError
+  except Exception:
+    t = d.split()
+    n, m, q = int(t[0]), int(t[1]), int(t[2])
+    o = 3 + 3 * m
+    sh = max(1, n.bit_length())
+    mk = (1 << sh) - 1
+    adj = [[] for _ in range(n)]
+    it = map(int, t[3:o])
+    for u, v, w in zip(it, it, it):
+      adj[u].append((w << sh) + v - u)
+    qv = list(map(int, t[o:o + 2 * q]))
+    ql = dl = ra = av = None
+    dok = False
 
-    return "\n".join(map(ans.__getitem__, qlines)) + "\n"
+  qs = qv[0::2]
+  qt = qv[1::2]
+  ss = set(qs)
+  ns = len(ss)
+
+  if ql is not None or (n >= 1000 and ns <= 16 and q <= 60):
+    if adj is None:
+      adj = [[(w << sh) + v - u for v, w in a] for u, a in enumerate(av)]
+    exec(_TB, globals())
+    return _bidir(n, adj, ra, qs, qt, ql, dl, sh)
+
+  if dok and ns <= 24 and q >= ns * 64:
+    exec(_TD, globals())
+    return _dial(n, av, ss, qs, qt, mw)
+
+  if adj is None:
+    adj = [[(w << sh) + v - u for v, w in a] for u, a in enumerate(av)]
+
+  if ns > 24 or q < ns * 64:
+    exec(_TM, globals())
+    return _many(n, adj, qs, qt, sh, ns)
+
+  I = (1 << (58 + sh)) | n
+  pop = heappop
+  push = heappush
+  pp = heappushpop
+  ds = [None] * n
+  for s in ss:
+    D = [I] * n
+    D.append(None)
+    D[s] = s
+    if adj[s]:
+      hp = [I]
+      k = s
+      while True:
+        u = k & mk
+        du = D[u]
+        if k != du:
+          if du is None:
+            break
+          k = pop(hp)
+          continue
+        nx = None
+        for e in adj[u]:
+          nk = k + e
+          v = nk & mk
+          if nk < D[v]:
+            D[v] = nk
+            if nx is None:
+              nx = nk
+            elif nk < nx:
+              push(hp, nx)
+              nx = nk
+            else:
+              push(hp, nk)
+        k = pop(hp) if nx is None else pp(hp, nx)
+    ds[s] = D
+  _str = str
+  return ("\\n".join(["-1" if (b := ds[s][t]) is I else _str(b >> sh) for s, t in zip(qs, qt)]) + "\\n").encode()
+'''
+
+_TD = '''
+def _dial(n, av, ss, qs, qt, mw):
+  B = mw + 1
+  I = 1 << 29
+  ds = [None] * n
+  for s in ss:
+    D = [I] * n
+    D[s] = 0
+    if av[s]:
+      bk = [[] for _ in range(B)]
+      bk[0].append(s)
+      iq = 1
+      d0 = 0
+      ix = 0
+      while iq:
+        b = bk[ix]
+        while not b:
+          d0 += 1
+          ix += 1
+          if ix == B:
+            ix = 0
+          b = bk[ix]
+        while b:
+          u = b.pop()
+          iq -= 1
+          if D[u] != d0:
+            continue
+          for v, w in av[u]:
+            nd = d0 + w
+            if nd < D[v]:
+              D[v] = nd
+              if w:
+                bi = ix + w
+                if bi >= B:
+                  bi -= B
+                bk[bi].append(v)
+              else:
+                b.append(v)
+              iq += 1
+    ds[s] = D
+  _str = str
+  return ("\\n".join(["-1" if (b := ds[s][t]) is I else _str(b) for s, t in zip(qs, qt)]) + "\\n").encode()
+'''
+
+_TB = '''
+def _bidir(n, adj, ra, qs, qt, ql, dl, sh):
+  mk = (1 << sh) - 1
+  nm = ~mk
+  I = 1 << (58 + sh)
+  if ra is None:
+    ra = [[] for _ in range(n)]
+    for u, au in enumerate(adj):
+      for e in au:
+        t = e + u
+        v = t & mk
+        ra[v].append((t & nm) + u - v)
+  ans = {}
+  df = [I] * n
+  db = [I] * n
+  pop = heappop
+  push = heappush
+  bl = dl is not None
+  ps = list(zip(qs, qt)) if bl else list(set(zip(qs, qt)))
+  for idx, (s, t) in enumerate(ps):
+    key = dl[idx] if bl else (s, t)
+    if s == t:
+      ans[key] = b"0" if bl else "0"
+      continue
+    if not adj[s] or not ra[t]:
+      ans[key] = b"-1" if bl else "-1"
+      continue
+    df[s] = s
+    db[t] = t
+    tf = [s]
+    tb = [t]
+    hf = [s]
+    hb = [t]
+    mu = I
+    while hf and hb:
+      if (hf[0] & nm) + (hb[0] & nm) >= mu:
+        break
+      if len(hf) <= len(hb):
+        k = pop(hf)
+        u = k & mk
+        if k != df[u]:
+          continue
+        for e in adj[u]:
+          nk = k + e
+          v = nk & mk
+          if nk < df[v]:
+            df[v] = nk
+            push(hf, nk)
+            tf.append(v)
+            bv = db[v]
+            if bv < I:
+              c = (nk & nm) + (bv & nm)
+              if c < mu:
+                mu = c
+      else:
+        k = pop(hb)
+        u = k & mk
+        if k != db[u]:
+          continue
+        for e in ra[u]:
+          nk = k + e
+          v = nk & mk
+          if nk < db[v]:
+            db[v] = nk
+            push(hb, nk)
+            tb.append(v)
+            fv = df[v]
+            if fv < I:
+              c = (fv & nm) + (nk & nm)
+              if c < mu:
+                mu = c
+    val = "-1" if mu is I else str(mu >> sh)
+    ans[key] = val.encode() if bl else val
+    for v in tf:
+      df[v] = I
+    for v in tb:
+      db[v] = I
+  if ql is not None:
+    return b"\\n".join(map(ans.__getitem__, ql)) + b"\\n"
+  return ("\\n".join([ans[p] for p in zip(qs, qt)]) + "\\n").encode()
+'''
+
+_TM = '''
+def _many(n, adj, qs, qt, sh, ns):
+  mk = (1 << sh) - 1
+  I = (1 << (58 + sh)) | n
+  pop = heappop
+  push = heappush
+  _str = str
+  gr = {}
+  ans = {}
+  for s, t in zip(qs, qt):
+    if s == t:
+      ans[(s, t)] = "0"
+    else:
+      g = gr.get(s)
+      if g is None:
+        gr[s] = {t}
+      else:
+        g.add(t)
+  fresh = ns <= 24
+  D = [I] * n
+  D.append(None)
+  mr = [-1] * n
+  for s, ts in gr.items():
+    if not adj[s]:
+      for t in ts:
+        ans[(s, t)] = "-1"
+      continue
+    for t in ts:
+      mr[t] = s
+    lf = len(ts)
+    if fresh:
+      D = [I] * n
+      D.append(None)
+      D[s] = s
+      hp = [s, I]
+      while True:
+        k = pop(hp)
+        u = k & mk
+        du = D[u]
+        if k != du:
+          if du is None:
+            break
+          continue
+        if mr[u] == s:
+          lf -= 1
+          if not lf:
+            break
+        for e in adj[u]:
+          nk = k + e
+          v = nk & mk
+          if nk < D[v]:
+            D[v] = nk
+            push(hp, nk)
+    else:
+      D[s] = s
+      tc = [s]
+      hp = [s, I]
+      while True:
+        k = pop(hp)
+        u = k & mk
+        du = D[u]
+        if k != du:
+          if du is None:
+            break
+          continue
+        if mr[u] == s:
+          lf -= 1
+          if not lf:
+            break
+        for e in adj[u]:
+          nk = k + e
+          v = nk & mk
+          if nk < D[v]:
+            D[v] = nk
+            push(hp, nk)
+            tc.append(v)
+    for t in ts:
+      b = D[t]
+      ans[(s, t)] = "-1" if b is I else _str(b >> sh)
+    if not fresh:
+      for v in tc:
+        D[v] = I
+  return ("\\n".join([ans[p] for p in zip(qs, qt)]) + "\\n").encode()
+'''
+
+
+def _t1(d, n, m, q, nl):
+    if not m:
+        t = d[nl + 1:].split()[:2 * q] if nl >= 0 else d.split()[3:3 + 2 * q]
+        it = iter(t)
+        return ("\n".join("0" if a == b else "-1" for a, b in zip(it, it)) + "\n").encode()
+    t = d.split()
+    o = 3 + 3 * m
+    adj = [[] for _ in range(n)]
+    it = map(int, t[3:o])
+    for u, v, w in zip(it, it, it):
+        adj[u].append((v, w))
+    qv = list(map(int, t[o:o + 2 * q]))
+    qs = qv[0::2]
+    qt = qv[1::2]
+    I = 1 << 64
+    ds = {}
+    for s in set(qs):
+        D = [I] * n
+        D[s] = 0
+        q0 = [(0, s)]
+        while q0:
+            mn = min(q0)
+            q0.remove(mn)
+            bd, u = mn
+            if bd != D[u]:
+                continue
+            for v, w in adj[u]:
+                nd = bd + w
+                if nd < D[v]:
+                    D[v] = nd
+                    q0.append((nd, v))
+        ds[s] = D
+    return ("\n".join("-1" if (x := ds[s][t]) is I else str(x) for s, t in zip(qs, qt)) + "\n").encode()
+
+
+def solve(d):
+    nl = d.find(b"\n")
+    h = d[:nl].split() if nl >= 0 else d.split()
+    n, m, q = int(h[0]), int(h[1]), int(h[2])
+    if not m or (len(d) < 4096 and n <= 256):
+        return _t1(d, n, m, q, nl)
+    exec(_T2, globals())
+    return _t2(d, n, m, q, nl)
 
 
 def main():
-    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    if len(sys.argv) > 1:
-        in_dir = sys.argv[1]
-    if len(sys.argv) > 2:
-        out_dir = sys.argv[2]
-
-    names = sorted(f for f in os.listdir(in_dir) if os.path.isfile(os.path.join(in_dir, f)))
-    in_names = [f for f in names if f.endswith(".in")]
-    name = (in_names or names)[0]
-    with open(os.path.join(in_dir, name), "rb") as fh:
-        data = fh.read()
-    stem = name[:-3] if name.endswith(".in") else os.path.splitext(name)[0]
-
-    result = solve(data)
-    os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, stem + ".out"), "wb") as fh:
-        fh.write(result.encode())
+    a = sys.argv
+    id_ = a[1] if len(a) > 1 else (_ENV.get(_IK, _ID) if _B else _ENV.get(_IK, _ID).decode())
+    od = a[2] if len(a) > 2 else (_ENV.get(_OK, _OD) if _B else _ENV.get(_OK, _OD).decode())
+    ns = sorted(P.listdir(id_))
+    nm = next((f for f in ns if f.endswith(".in")), ns[0])
+    f = P.open(id_ + _S + nm, P.O_RDONLY | _B)
+    sz = P.fstat(f).st_size
+    d = P.read(f, sz)
+    if len(d) < sz:
+        cs = [d]
+        rem = sz - len(d)
+        while rem > 0 and (b := P.read(f, rem)):
+            cs.append(b)
+            rem -= len(b)
+        d = b"".join(cs)
+    P.close(f)
+    out = solve(d)
+    stem = nm[:-3] if nm.endswith(".in") else nm.rsplit(".", 1)[0]
+    op = od + _S + stem + ".out"
+    fl = P.O_WRONLY | P.O_CREAT | P.O_TRUNC | _B
+    try:
+        f = P.open(op, fl, 0o666)
+    except FileNotFoundError:
+        P.mkdir(od)
+        f = P.open(op, fl, 0o666)
+    i = P.write(f, out)
+    ln = len(out)
+    if i < ln:
+        mv = memoryview(out)
+        wr = P.write
+        while i < ln:
+            i += wr(f, mv[i:])
+    P.close(f)
 
 
 if __name__ == "__main__":
     main()
-    os._exit(0)  # output is written and closed; skip interpreter teardown of the big structures
+    P._exit(0)
